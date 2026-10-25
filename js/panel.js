@@ -418,15 +418,15 @@ export function buildControlPanel(dev) {
   rebuildParentDropdown();
   rebuildDeviceParentDropdown();
 
-  // IK editing: the value text is the only visible control for the X/Y/Z
-  // position fields (their number inputs are hidden) — click a value to edit.
+  // IK editing: every field has a slider, and the value text next to it is a
+  // click-to-type entry for exact numbers.
   ['ikx','iky','ikz','ika','ikb','ikc'].forEach(id => {
     const span = document.getElementById(id.replace('ik', 'ikv'));
     if (span) span.classList.add('editable-val');
     makeSpanEditable(id.replace('ik', 'ikv'), (val) => {
       const s = document.getElementById(id);
-      // Clamp only to bounds that exist (the X/Y/Z position fields are
-      // unbounded number inputs; the orientation fields keep their ranges).
+      // Clamp only to bounds that exist — the position sliders are ranged per
+      // device reach, the orientation sliders are fixed at +/-180.
       const lo = s.min === '' ? -Infinity : parseFloat(s.min);
       const hi = s.max === '' ?  Infinity : parseFloat(s.max);
       s.value = Math.max(lo, Math.min(hi, val));

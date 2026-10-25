@@ -224,6 +224,13 @@ export async function loadDevice(configFile) {
   // Build adjacency for collision detection
   const adjPairs = buildAdjacencyPairs(config);
 
+  // Approximate reach envelope (mm): the summed length of every rest offset in
+  // the chain plus the EE offset. An upper bound rather than the true
+  // workspace, which is all the IK target position sliders need for bounds.
+  const reachMm = Math.max(100, Math.ceil(
+    (config.joints.reduce((sum, j) => sum + Math.hypot(...j.restPos), 0) +
+     (config.eeOffset ? Math.hypot(...config.eeOffset) : 0)) * 1000 / 50) * 50);
+
   const dev = {
     id,
     config,
@@ -255,6 +262,7 @@ export async function loadDevice(configFile) {
     chainLineGeo,
     chainPts,
     ikMode: false,
+    reachMm,
     ikTarget,
     ikTargetQuat,
     ikTargetEuler,
@@ -478,10 +486,38 @@ export function setIKMode(dev, on) {
 }
 
 // ============================================================
+// updateIKSliderRanges — bound the X/Y/Z target sliders to the reach
+// ============================================================
+// The IK target lives in world space, so the sliders span the device's world
+// origin plus or minus its reach. Recomputed on every sync so moving the
+// device origin carries the sliders with it.
+const _ikOrigin = new THREE.Vector3();
+
+export function updateIKSliderRanges(dev) {
+  dev.rootGroup.getWorldPosition(_ikOrigin);
+  const r = dev.reachMm || 1000;
+  const t = dev.ikTarget.position;
+  const setRange = (id, centreM, valueM) => {
+    const s = document.getElementById(id);
+    if (!s) return;
+    const centre = Math.round(centreM * 1000);
+    const value = Math.round(valueM * 1000);
+    // A target dragged past the reach estimate widens the range rather than
+    // pegging the thumb at an end stop.
+    s.min = Math.min(centre - r, value);
+    s.max = Math.max(centre + r, value);
+  };
+  setRange('ikx', _ikOrigin.x, t.x);
+  setRange('iky', _ikOrigin.z, t.z);
+  setRange('ikz', _ikOrigin.y, t.y);
+}
+
+// ============================================================
 // syncIKSliders
 // ============================================================
 export function syncIKSliders(dev) {
   if (dev !== State.activeDevice) return;
+  updateIKSliderRanges(dev);
   const p = dev.ikTarget.position;
   const xmm = Math.round(p.x * 1000);
   const ymm = Math.round(p.z * 1000);

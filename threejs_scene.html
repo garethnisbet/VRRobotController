@@ -30,6 +30,46 @@
     ↓ Download RemoteAPI.zip
   </a>
 </div>
+<div id="macro-window" hidden>
+  <div id="macro-titlebar">
+    <span id="macro-title">Macro</span>
+    <span id="macro-win-btns">
+      <button id="macroCollapseBtn" title="Collapse">&#9662;</button>
+      <button id="macroCloseBtn" title="Close">&times;</button>
+    </span>
+  </div>
+  <div id="macro-body">
+    <div class="macro-row">
+      <select id="macroSelect"><option value="">&mdash; unsaved &mdash;</option></select>
+      <button id="macroSaveBtn" title="Save this macro under a name">Save</button>
+      <button id="macroDeleteBtn" title="Delete the selected saved macro">Del</button>
+    </div>
+    <textarea id="macroText" spellcheck="false" rows="7"
+      title="One command per line, using the WebSocket API verbs (send `help` for the full list).&#10;Arguments are key=value with JSON values, e.g. setJoints angles=[0, 20, -10, 0, -10, 0]&#10;A line starting with { is passed through as raw JSON.&#10;Runner-only verbs: wait <seconds>, gripper open|close|<0..1>"
+      placeholder="One command per line, e.g.&#10;setJoints angles=[0, 20, -10, 0, -10, 0]&#10;wait 1&#10;gripper close"></textarea>
+    <div class="macro-row">
+      <button id="macroRecJointsBtn" title="Insert a setJoints line for the current joint angles">Rec Joints</button>
+      <button id="macroRecPoseBtn" title="Insert a moveTo line for the current end-effector pose">Rec Pose</button>
+      <button id="macroRecGripperBtn" title="Insert a gripper line for the gripper's current opening">Rec Gripper</button>
+      <button id="macroRecWaitBtn" title="Insert a wait line">Wait</button>
+    </div>
+    <div class="button-grid">
+      <button id="macroRunBtn" title="Run the whole macro">Run</button>
+      <button id="macroRunSelBtn" title="Run the highlighted lines, or the line the cursor is on (Ctrl+Enter)">Run Selection</button>
+      <button id="macroStopBtn">Stop</button>
+      <button id="macroLoopBtn">Loop: OFF</button>
+      <button id="macroCommentBtn" title="Comment the highlighted lines out, or back in (Ctrl+/)"># Comment</button>
+      <button id="macroClearBtn">Clear</button>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+      <label style="font-size:11px; color:#889; white-space:nowrap;">Step delay:</label>
+      <input type="range" id="macroDelay" min="0" max="5000" value="500" step="100" style="flex:1;">
+      <span id="macroDelayVal" style="font-size:11px; color:#8cf; min-width:38px;">0.5 s</span>
+    </div>
+    <div id="macro-hint">args are key=value &middot; wait 1.5 &middot; gripper open|close &middot; # comment &middot; Ctrl+Enter run selection &middot; Ctrl+/ comment</div>
+    <div id="macro-status">Idle</div>
+  </div>
+</div>
 <div id="panel">
   <button id="exitVRBtn" style="display:none; background:#622; border-color:#944; color:#faa;">Exit VR</button>
   <div id="device-manager">
@@ -90,15 +130,15 @@
     <h2 style="color:#5b5;">IK Target (mm)</h2>
     <div class="slider-row">
       <label>X <span id="ikvx">190</span></label>
-      <input type="number" id="ikx" value="190" step="1" style="display:none">
+      <input type="range" id="ikx" min="-1000" max="1000" value="190" step="1">
     </div>
     <div class="slider-row">
       <label>Y <span id="ikvy">0</span></label>
-      <input type="number" id="iky" value="0" step="1" style="display:none">
+      <input type="range" id="iky" min="-1000" max="1000" value="0" step="1">
     </div>
     <div class="slider-row">
       <label>Z <span id="ikvz">308</span></label>
-      <input type="number" id="ikz" value="308" step="1" style="display:none">
+      <input type="range" id="ikz" min="-1000" max="1000" value="308" step="1">
     </div>
     <h2 style="margin-top:8px; color:#5b5;">Orientation (deg)</h2>
     <div class="slider-row">
@@ -134,6 +174,7 @@
     <button id="floorCollisionBtn">Floor Collision: ON</button>
     <button id="headlessCollisionBtn" title="Run collision checks off the render loop, as fast as they complete">Headless: OFF</button>
     <button id="stlSelectBtn">Mesh Select: ON</button>
+    <button id="macroBtn" title="Record and replay a sequence of commands">Macro: OFF</button>
   </div>
   <div id="flySpeedRow" style="display:none; align-items:center; gap:6px; margin-top:4px;">
     <label style="font-size:11px; color:#889; white-space:nowrap;">Fly speed:</label>
@@ -242,6 +283,11 @@
   <div id="bridge-panel" style="display:none; margin-top:8px; padding-top:8px; border-top:1px solid #334;">
     <h2 style="color:#f80;">Real Robot</h2>
     <div id="bridge-info" style="font-size:11px; color:#889; margin-bottom:6px;">Disconnected</div>
+    <div style="display:flex; align-items:center; gap:4px; margin-bottom:6px;">
+      <label for="bridgeRobotIp" style="font-size:11px; color:#889; white-space:nowrap;" title="Meca500 robot IP address">IP:</label>
+      <input class="val-input" id="bridgeRobotIp" type="text" inputmode="decimal" spellcheck="false" placeholder="192.168.1.71" style="flex:1 1 auto; width:auto; min-width:0; text-align:left;">
+      <button id="bridgeRobotIpBtn" style="margin:0; width:auto; flex:none; padding-left:10px; padding-right:10px;">Connect</button>
+    </div>
     <div style="display:flex; gap:4px;">
       <button id="bridgeEnableBtn" style="flex:1; margin:0;">Enable</button>
       <button id="bridgeDisableBtn" style="flex:1; margin:0;">Disable</button>
@@ -250,6 +296,7 @@
       <button id="bridgeEstopBtn" style="flex:1; margin:0; background:#622; border-color:#944; color:#faa; font-weight:bold;">E-STOP</button>
       <button id="bridgeResetBtn" style="flex:1; margin:0; background:#263; border-color:#4a6; color:#8e8; font-weight:bold;">Reset</button>
     </div>
+    <button id="bridgeClearQueueBtn" style="width:100%; margin:4px 0 0;" title="Stop any running macro, flush the robot's queued moves and disable teleop">Clear Queue</button>
     <div style="display:flex; align-items:center; gap:6px; margin-top:4px;">
       <label style="font-size:11px; color:#889; white-space:nowrap;">Speed:</label>
       <input type="range" id="bridgeVelScale" min="5" max="100" value="25" step="5" style="flex:1;">

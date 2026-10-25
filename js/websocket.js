@@ -147,7 +147,17 @@ export function buildState(dev) {
 // ============================================================
 // wsSend
 // ============================================================
+// Replies normally go out over the socket. A caller that drives handleCommand
+// directly (the macro runner) can install a sink to see them too; install it
+// around the synchronous handleCommand call and remove it straight after, as
+// every reply passes through here while it is set.
+let _replySink = null;
+export function setReplySink(fn) { _replySink = fn; }
+
 export function wsSend(data) {
+  if (_replySink) {
+    try { _replySink(data); } catch (e) { console.warn('[WS] reply sink threw:', e); }
+  }
   if (State.ws && State.ws.readyState === WebSocket.OPEN) {
     State.ws.send(JSON.stringify(data));
   }
@@ -368,6 +378,78 @@ function _applyRotation(obj, delta, space) {
     obj.quaternion.premultiply(_deltaQ);
   }
 }
+
+// ============================================================
+// COMMANDS — the WebSocket command reference
+// ============================================================
+// Served by the `help` command and used by the macro editor to validate a
+// verb before it is dispatched, so a typo is caught before anything moves.
+export const COMMANDS = {
+  // Device
+  getState:         { params: 'device?', description: 'Get device state (joints, EE, mode, collisions)' },
+  listDevices:      { params: '', description: 'List all loaded devices' },
+  getDevice:        { params: 'device?', description: 'Get detailed info for a single device' },
+  addDevice:        { params: 'config', description: 'Load a new device from config file' },
+  removeDevice:     { params: 'device?', description: 'Remove a device from scene' },
+  renameDevice:     { params: 'device?, name', description: 'Rename a device' },
+  setActiveDevice:  { params: 'device', description: 'Set the active device' },
+  setDeviceOrigin:  { params: 'device?, position?, rotation?', description: 'Set device world position/rotation (mm, deg)' },
+  translateDevice:  { params: 'device?, delta, space?', description: 'Translate device by [dx,dy,dz] mm in parent|local|world space' },
+  rotateDevice:     { params: 'device?, delta, space?', description: 'Rotate device by [rx,ry,rz] deg in parent|local|world space' },
+  setDeviceParent:  { params: 'device?, parent', description: 'Parent device to a link (e.g. "dev_0:L3") or null for world' },
+  listConfigs:      { params: '', description: 'List available config files' },
+  // Joints
+  setJoints:        { params: 'device?, angles[]', description: 'Set all joint angles (degrees)' },
+  setSingleJoint:   { params: 'device?, index, angle', description: 'Set one joint angle (degrees)' },
+  home:             { params: 'device?', description: 'Reset all joints to 0 / platform to home' },
+  demoPose:         { params: 'device?', description: 'Apply demo pose from config' },
+  // Hexapod
+  setPlatformPose:  { params: 'device?, pose[6]', description: 'Set hexapod platform pose [x,y,z,rx,ry,rz] (mm, deg)' },
+  hexapodFK:        { params: 'device?, pose?[6]', description: 'FK: platform pose → leg lengths (mm). Uses current pose if omitted' },
+  hexapodIK:        { params: 'device?, legLengths[6]', description: 'IK: leg lengths (mm) → platform pose' },
+  getLegLengths:    { params: 'device?', description: 'Get current leg lengths (mm) for hexapod' },
+  setLegLengths:    { params: 'device?, legLengths[6]', description: 'Set hexapod pose by specifying leg lengths (mm)' },
+  // Kappa
+  setVirtualAngles: { params: 'device?, chi?, theta?, phi?', description: 'Set kappa virtual angles (degrees)' },
+  getVirtualAngles: { params: 'device?', description: 'Get current kappa virtual angles' },
+  setKappaSign:     { params: 'device?, positive?', description: 'Toggle or set kappa sign' },
+  // IK
+  setMode:          { params: 'device?, mode', description: 'Set FK or IK mode' },
+  setIKTarget:      { params: 'device?, position?, orientation?', description: 'Set IK target (mm, deg)' },
+  moveTo:           { params: 'device?, position?, orientation?', description: 'Switch to IK and set target' },
+  // Coordinate transforms
+  worldToLocal:     { params: 'device?, position?, orientation?', description: 'Transform world-frame position/orientation to device-local frame (mm, deg)' },
+  // Collision
+  setCollision:     { params: 'enabled?', description: 'Toggle or set collision detection' },
+  setCollisionHeadless: { params: 'enabled?', description: 'Run collision checks off the render loop (not capped by frame rate)' },
+  getCollisions:    { params: '', description: 'Get current collision pairs' },
+  // Objects
+  listObjects:      { params: '', description: 'List all imported objects' },
+  getObject:        { params: 'index|name|object', description: 'Get info for one object' },
+  setObject:        { params: 'index|name, position?, rotation?, scale?, visible?, parent?, color?, name?, space?', description: 'Modify an object (space: local|world)' },
+  addPrimitive:     { params: 'type', description: 'Add cube, sphere, or cylinder' },
+  removeObject:     { params: 'index|name|object', description: 'Remove an object' },
+  duplicateObject:  { params: 'index|name|object', description: 'Duplicate an object' },
+  resetObjectRotation: { params: 'index|name|object', description: 'Reset object rotation to identity' },
+  resetObjectScale:    { params: 'index|name|object', description: 'Reset object scale to 1' },
+  translateObject:     { params: 'index|name, delta, space?', description: 'Translate object by [dx,dy,dz] mm in parent|local|world space' },
+  rotateObject:        { params: 'index|name, delta, space?', description: 'Rotate object by [rx,ry,rz] deg in parent|local|world space' },
+  // Visualization
+  setLabels:        { params: 'enabled?', description: 'Toggle or set label visibility' },
+  setOrigins:       { params: 'enabled?', description: 'Toggle or set joint origin axes for all devices' },
+  setChain:         { params: 'device?, enabled?', description: 'Toggle or set chain visualization' },
+  setDeviceTransparency: { params: 'device?, transparency|opacity', description: 'Fade a device: transparency 0-100 %, or opacity 0-1' },
+  setOrtho:         { params: 'enabled?', description: 'Toggle or set orthographic camera' },
+  // Camera
+  getCamera:        { params: '', description: 'Get camera position and target (mm)' },
+  setCamera:        { params: 'position?, target?', description: 'Set camera position and/or target (mm)' },
+  snapCamera:       { params: 'view', description: 'Snap to axis view (+X,-X,+Y,-Y,+Z,-Z,top,bottom,front,back,left,right,iso)' },
+  // Scene
+  getSceneState:    { params: '', description: 'Get full scene state (devices, objects, camera)' },
+  getStats:         { params: 'frames?, device?, transparency?', description: 'Benchmark frame time (blocks the viewer while it runs)' },
+  saveScene:        { params: '', description: 'Trigger scene file download in viewer' },
+  help:             { params: '', description: 'List all available commands' },
+};
 
 // ============================================================
 // handleCommand
@@ -1160,73 +1242,7 @@ export function handleCommand(data) {
   // ── Help / command listing ──────────────────────────────────
 
   } else if (cmd === 'help' || cmd === 'listCommands') {
-    wsSend({
-      type: 'help',
-      commands: {
-        // Device
-        getState:         { params: 'device?', description: 'Get device state (joints, EE, mode, collisions)' },
-        listDevices:      { params: '', description: 'List all loaded devices' },
-        getDevice:        { params: 'device?', description: 'Get detailed info for a single device' },
-        addDevice:        { params: 'config', description: 'Load a new device from config file' },
-        removeDevice:     { params: 'device?', description: 'Remove a device from scene' },
-        renameDevice:     { params: 'device?, name', description: 'Rename a device' },
-        setActiveDevice:  { params: 'device', description: 'Set the active device' },
-        setDeviceOrigin:  { params: 'device?, position?, rotation?', description: 'Set device world position/rotation (mm, deg)' },
-        translateDevice:  { params: 'device?, delta, space?', description: 'Translate device by [dx,dy,dz] mm in parent|local|world space' },
-        rotateDevice:     { params: 'device?, delta, space?', description: 'Rotate device by [rx,ry,rz] deg in parent|local|world space' },
-        setDeviceParent:  { params: 'device?, parent', description: 'Parent device to a link (e.g. "dev_0:L3") or null for world' },
-        listConfigs:      { params: '', description: 'List available config files' },
-        // Joints
-        setJoints:        { params: 'device?, angles[]', description: 'Set all joint angles (degrees)' },
-        setSingleJoint:   { params: 'device?, index, angle', description: 'Set one joint angle (degrees)' },
-        home:             { params: 'device?', description: 'Reset all joints to 0 / platform to home' },
-        demoPose:         { params: 'device?', description: 'Apply demo pose from config' },
-        // Hexapod
-        setPlatformPose:  { params: 'device?, pose[6]', description: 'Set hexapod platform pose [x,y,z,rx,ry,rz] (mm, deg)' },
-        hexapodFK:        { params: 'device?, pose?[6]', description: 'FK: platform pose → leg lengths (mm). Uses current pose if omitted' },
-        hexapodIK:        { params: 'device?, legLengths[6]', description: 'IK: leg lengths (mm) → platform pose' },
-        getLegLengths:    { params: 'device?', description: 'Get current leg lengths (mm) for hexapod' },
-        setLegLengths:    { params: 'device?, legLengths[6]', description: 'Set hexapod pose by specifying leg lengths (mm)' },
-        // Kappa
-        setVirtualAngles: { params: 'device?, chi?, theta?, phi?', description: 'Set kappa virtual angles (degrees)' },
-        getVirtualAngles: { params: 'device?', description: 'Get current kappa virtual angles' },
-        setKappaSign:     { params: 'device?, positive?', description: 'Toggle or set kappa sign' },
-        // IK
-        setMode:          { params: 'device?, mode', description: 'Set FK or IK mode' },
-        setIKTarget:      { params: 'device?, position?, orientation?', description: 'Set IK target (mm, deg)' },
-        moveTo:           { params: 'device?, position?, orientation?', description: 'Switch to IK and set target' },
-        // Coordinate transforms
-        worldToLocal:     { params: 'device?, position?, orientation?', description: 'Transform world-frame position/orientation to device-local frame (mm, deg)' },
-        // Collision
-        setCollision:     { params: 'enabled?', description: 'Toggle or set collision detection' },
-        setCollisionHeadless: { params: 'enabled?', description: 'Run collision checks off the render loop (not capped by frame rate)' },
-        getCollisions:    { params: '', description: 'Get current collision pairs' },
-        // Objects
-        listObjects:      { params: '', description: 'List all imported objects' },
-        getObject:        { params: 'index|name|object', description: 'Get info for one object' },
-        setObject:        { params: 'index|name, position?, rotation?, scale?, visible?, parent?, color?, name?, space?', description: 'Modify an object (space: local|world)' },
-        addPrimitive:     { params: 'type', description: 'Add cube, sphere, or cylinder' },
-        removeObject:     { params: 'index|name|object', description: 'Remove an object' },
-        duplicateObject:  { params: 'index|name|object', description: 'Duplicate an object' },
-        resetObjectRotation: { params: 'index|name|object', description: 'Reset object rotation to identity' },
-        resetObjectScale:    { params: 'index|name|object', description: 'Reset object scale to 1' },
-        translateObject:     { params: 'index|name, delta, space?', description: 'Translate object by [dx,dy,dz] mm in parent|local|world space' },
-        rotateObject:        { params: 'index|name, delta, space?', description: 'Rotate object by [rx,ry,rz] deg in parent|local|world space' },
-        // Visualization
-        setLabels:        { params: 'enabled?', description: 'Toggle or set label visibility' },
-        setOrigins:       { params: 'enabled?', description: 'Toggle or set joint origin axes for all devices' },
-        setChain:         { params: 'device?, enabled?', description: 'Toggle or set chain visualization' },
-        setOrtho:         { params: 'enabled?', description: 'Toggle or set orthographic camera' },
-        // Camera
-        getCamera:        { params: '', description: 'Get camera position and target (mm)' },
-        setCamera:        { params: 'position?, target?', description: 'Set camera position and/or target (mm)' },
-        snapCamera:       { params: 'view', description: 'Snap to axis view (+X,-X,+Y,-Y,+Z,-Z,top,bottom,front,back,left,right,iso)' },
-        // Scene
-        getSceneState:    { params: '', description: 'Get full scene state (devices, objects, camera)' },
-        saveScene:        { params: '', description: 'Trigger scene file download in viewer' },
-        help:             { params: '', description: 'List all available commands' },
-      },
-    });
+    wsSend({ type: 'help', commands: COMMANDS });
 
   // ── Real robot bridge ─────────────────────────────────────────
 
@@ -1257,6 +1273,10 @@ function updateBridgeStatus(data) {
     panelEl.style.display = '';
     _bridgeVisible = true;
     _initBridgePanel();
+    // The control panel is routinely taller than the viewport, and the robot
+    // sections are appended at the very bottom of it — so they arrive
+    // off-screen. Scroll them in once, when the bridge connects.
+    panelEl.scrollIntoView({ block: 'nearest' });
   }
 
   const sim     = data.sim ? ' (sim)' : '';
@@ -1283,6 +1303,7 @@ function updateBridgeStatus(data) {
 
   State.setBridgeActive(data.robotConnected && !paused);
   State.setBridgeEnabled(!!enabled && !paused && !collisionStopped);
+  State.setBridgeAtTarget(!!data.atTarget);
   updateGripperStatus(data.gripper);
 
   if (infoEl) {
@@ -1298,6 +1319,45 @@ function updateBridgeStatus(data) {
     velSlider.value = Math.round(data.velScale * 100);
   }
   if (velVal) velVal.textContent = `${Math.round(data.velScale * 100)}%`;
+
+  // Show the bridge's robot IP unless the user is typing a new one.
+  const ipInput = document.getElementById('bridgeRobotIp');
+  if (ipInput && data.robotIp && document.activeElement !== ipInput) {
+    ipInput.value = data.robotIp;
+  }
+  _bridgeLink = {
+    ip: data.robotIp || '',
+    connected: !!data.robotConnected,
+    connecting: !!data.robotConnecting,
+  };
+  _updateConnectBtn();
+}
+
+// Last robot-link state the bridge reported, for the Connect button.
+let _bridgeLink = { ip: '', connected: false, connecting: false };
+
+// Connect / Disconnect / Cancel, depending on the link and on whether the
+// IP field still names the robot the bridge is linked to.
+function _connectBtnAction() {
+  const ipInput = document.getElementById('bridgeRobotIp');
+  const typed   = ipInput ? ipInput.value.trim() : _bridgeLink.ip;
+  const linked  = _bridgeLink.connected || _bridgeLink.connecting;
+  if (linked && (typed === _bridgeLink.ip || !typed)) {
+    return _bridgeLink.connected ? 'disconnect' : 'cancel';
+  }
+  return 'connect';
+}
+
+function _updateConnectBtn() {
+  const btn = document.getElementById('bridgeRobotIpBtn');
+  if (!btn) return;
+  const action = _connectBtnAction();
+  btn.textContent = { connect: 'Connect', disconnect: 'Disconnect', cancel: 'Cancel' }[action];
+  btn.title = {
+    connect:    'Connect to the robot at this IP address',
+    disconnect: 'Stop the robot and drop the connection',
+    cancel:     'Stop trying to connect',
+  }[action];
 }
 
 export function sendBridgeCommand(cmd, params) {
@@ -1335,7 +1395,10 @@ function updateGripperStatus(g) {
     section.style.display = 'none';
     return;
   }
+  // Same again for the gripper controls, which sit below the bridge panel.
+  const wasHidden = section.style.display === 'none';
   section.style.display = '';
+  if (wasHidden) section.scrollIntoView({ block: 'nearest' });
 
   const infoEl = document.getElementById('gripper-info');
   if (infoEl) {
@@ -1432,6 +1495,48 @@ function _initBridgePanel() {
   if (disableBtn) disableBtn.addEventListener('click', () => sendBridgeCommand('disable'));
   if (estopBtn)   estopBtn.addEventListener('click',   () => sendBridgeCommand('estop'));
   if (resetBtn)   resetBtn.addEventListener('click',   () => sendBridgeCommand('reset'));
+
+  const clearQBtn = document.getElementById('bridgeClearQueueBtn');
+  if (clearQBtn) clearQBtn.addEventListener('click', async () => {
+    // A running macro would just queue the next move straight back up.
+    // Loaded lazily: macro.js imports this module.
+    try {
+      const macro = await import('./macro.js');
+      if (macro.isMacroRunning()) macro.stopMacro();
+    } catch (e) {
+      console.warn('[Bridge] could not stop the macro:', e);
+    }
+    sendBridgeCommand('clearQueue');
+  });
+
+  const ipInput = document.getElementById('bridgeRobotIp');
+  const ipBtn   = document.getElementById('bridgeRobotIpBtn');
+  const ipRe    = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+  const sendIp  = () => {
+    if (_connectBtnAction() !== 'connect') {
+      sendBridgeCommand('disconnectRobot');
+      return;
+    }
+    const ip = ipInput.value.trim();
+    if (!ipRe.test(ip)) {
+      ipInput.style.borderColor = '#c44';
+      return;
+    }
+    ipInput.style.borderColor = '';
+    sendBridgeCommand('setRobotIp', { ip });
+    ipInput.blur();
+  };
+  if (ipInput && ipBtn) {
+    ipBtn.addEventListener('click', sendIp);
+    ipInput.addEventListener('keydown', (e) => {
+      e.stopPropagation();   // keep typing out of the viewer's key shortcuts
+      if (e.key === 'Enter' && _connectBtnAction() === 'connect') sendIp();
+    });
+    ipInput.addEventListener('input', () => {
+      ipInput.style.borderColor = '';
+      _updateConnectBtn();
+    });
+  }
 
   if (velSlider) {
     velSlider._userInteracting = false;

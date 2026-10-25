@@ -30,7 +30,7 @@ import {
 } from './kinematics.js';
 import {
   loadDevice,
-  updateSliders, setIKMode, syncIKSliders, setDeviceOpacity,
+  updateSliders, setIKMode, syncIKSliders, updateIKSliderRanges, setDeviceOpacity,
 } from './device.js';
 import { updateHexapodPose, syncHexapodFromTransform, syncHexapodSliders, clampPlatformPose } from './hexapod.js';
 import {
@@ -56,6 +56,7 @@ import {
   setCollisionHeadless, isCollisionHeadless, updateCollisionLoop,
 } from './collision.js';
 import { initVR, updateVR } from './vr.js';
+import { initMacroPanel } from './macro.js';
 import {
   wsConnect, initWsInfoPanel, registerSetActiveDevice, registerAvailableConfigs,
 } from './websocket.js';
@@ -606,7 +607,11 @@ function _applyDevNumericInputs() {
 });
 
 State.deviceTransformControls.addEventListener('objectChange', () => {
-  if (State.activeDevice) _syncDevNumericInputs(State.activeDevice);
+  if (!State.activeDevice) return;
+  _syncDevNumericInputs(State.activeDevice);
+  // The IK target stays put in world space while the device origin moves, so
+  // only the slider bounds need to follow.
+  if (State.activeDevice.ikMode) updateIKSliderRanges(State.activeDevice);
 });
 
 // Device parent dropdown
@@ -1293,6 +1298,8 @@ if (!restoredFromStorage) {
   }
 }
 
+initMacroPanel();
+
 document.getElementById('loading').style.display = 'none';
 State.requestRender();
 
@@ -1356,19 +1363,23 @@ document.getElementById('screenshotBtn').addEventListener('click', async () => {
   const ctx = out.getContext('2d');
   ctx.drawImage(glCanvas, 0, 0, out.width, out.height);
 
-  const panel = document.getElementById('panel');
-  if (panel && typeof html2canvas === 'function') {
-    try {
-      const scale = glCanvas.width / window.innerWidth;
-      const panelCanvas = await html2canvas(panel, {
-        backgroundColor: null,
-        scale,
-        logging: false,
-      });
-      const rect = panel.getBoundingClientRect();
-      ctx.drawImage(panelCanvas, rect.left * scale, rect.top * scale);
-    } catch (e) {
-      console.warn('[Screenshot] panel capture failed:', e);
+  // Composite the DOM overlays on top. The macro window floats free of the
+  // control panel, so it is captured as its own layer wherever it sits.
+  if (typeof html2canvas === 'function') {
+    const scale = glCanvas.width / window.innerWidth;
+    const overlays = [
+      document.getElementById('panel'),
+      document.getElementById('macro-window'),
+    ];
+    for (const el of overlays) {
+      if (!el || el.hidden) continue;
+      try {
+        const layer = await html2canvas(el, { backgroundColor: null, scale, logging: false });
+        const rect = el.getBoundingClientRect();
+        ctx.drawImage(layer, rect.left * scale, rect.top * scale);
+      } catch (e) {
+        console.warn(`[Screenshot] ${el.id} capture failed:`, e);
+      }
     }
   }
 

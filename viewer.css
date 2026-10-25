@@ -119,6 +119,85 @@
     flex: 1; min-width: 0; background: #223; color: #aac; border: 1px solid #446;
     border-radius: 3px; font-size: 11px; padding: 2px 4px; outline: none;
   }
+  /* ── Macro window ────────────────────────────────────────── */
+  /* A free-floating window rather than a section of #panel: macros are
+     written and watched while driving the arm, so it needs to sit clear of
+     the controls, and grow to whatever the sequence needs. */
+  #macro-window {
+    /* Clear of the nav gizmo (top: 72px, 110px tall) on first open */
+    position: absolute; top: 195px; left: 10px;
+    width: 300px; height: 400px;
+    min-width: 230px; min-height: 150px;
+    display: flex; flex-direction: column;
+    background: rgba(22,22,28,0.9); color: #ccc;
+    border: 1px solid rgba(100,100,200,0.3); border-radius: 8px;
+    backdrop-filter: blur(8px);
+    z-index: 90;
+    /* `resize` needs a non-visible overflow to render its grip */
+    resize: both; overflow: hidden;
+  }
+  #macro-window[hidden] { display: none; }
+  #macro-window.dragging { user-select: none; }
+  #macro-titlebar {
+    display: flex; align-items: center; justify-content: space-between;
+    flex: 0 0 auto; padding: 5px 6px 5px 10px;
+    background: rgba(46,46,78,0.65); border-bottom: 1px solid #334;
+    border-radius: 7px 7px 0 0;
+    cursor: move; user-select: none; touch-action: none;
+  }
+  #macro-title { font-size: 12px; font-weight: bold; color: #6cf; }
+  #macro-win-btns { display: flex; gap: 2px; }
+  #macro-win-btns button {
+    width: 20px; height: 18px; padding: 0; margin: 0; line-height: 1;
+    font-size: 12px; background: transparent; border-color: transparent;
+    color: #778;
+  }
+  #macro-win-btns button:hover { background: #445; color: #cdf; }
+  #macro-body {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    padding: 6px 10px 10px;
+    display: flex; flex-direction: column;
+  }
+  /* Only the editor takes up the slack when the window is resized */
+  #macro-body > * { flex: 0 0 auto; }
+  /* Collapsed shows just the title bar, and there is nothing left to resize */
+  #macro-window.collapsed { height: auto !important; min-height: 0; resize: none; }
+  #macro-window.collapsed #macro-body { display: none; }
+  #macro-window.collapsed #macro-titlebar { border-bottom: none; border-radius: 7px; }
+  #macro-window.collapsed #macroCollapseBtn { transform: rotate(-90deg); }
+  .macro-row { display: flex; gap: 4px; margin-top: 4px; }
+  .macro-row > button {
+    flex: 1; width: auto; margin: 0; padding: 4px 2px; font-size: 11px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .macro-row > #macroSaveBtn, .macro-row > #macroDeleteBtn { flex: 0 0 42px; }
+  #macroSelect {
+    flex: 1; min-width: 0; background: #223; color: #aac; border: 1px solid #446;
+    border-radius: 3px; font-size: 11px; padding: 2px 4px; outline: none;
+  }
+  #macroText {
+    flex: 1 1 auto; min-height: 56px; width: 100%; margin-top: 4px;
+    /* The window's own grip sizes the editor — a second one just fights it */
+    resize: none;
+    background: rgba(0,0,40,0.6); color: #cde; border: 1px solid #446;
+    border-radius: 4px; padding: 5px 6px; outline: none;
+    font-family: monospace; font-size: 11px; line-height: 1.45;
+    /* Wrap rather than scroll sideways — a recorded line is longer than the
+       window is wide, and the whole of it needs to stay readable. */
+    white-space: pre-wrap; overflow-wrap: break-word;
+  }
+  #macroText:focus { border-color: #66f; }
+  #macro-hint {
+    margin-top: 4px; font-size: 10px; color: #556; line-height: 1.3;
+  }
+  #macro-status {
+    margin-top: 5px; font-size: 10px; color: #778; font-family: monospace;
+    line-height: 1.4; word-break: break-word;
+  }
+  #macro-status.running { color: #6cf; }
+  #macro-status.error   { color: #f88; }
+  #macro-status.done    { color: #8d8; }
+
   #collision-info {
     margin-top: 6px; padding-top: 6px; border-top: 1px solid #334;
     font-size: 11px; color: #889;
@@ -200,7 +279,9 @@
   }
   #wsi-download:hover { background: #446; color: #fff; border-color: #66f; }
   #nav-gizmo {
-    position: absolute; top: 45px; left: 10px;
+    /* Below the robot-status bar (top: 36px), which appears once the bridge
+       connects and would otherwise sit over the top of the gizmo */
+    position: absolute; top: 72px; left: 10px;
     width: 110px; height: 110px; cursor: default;
     border-radius: 50%;
   }

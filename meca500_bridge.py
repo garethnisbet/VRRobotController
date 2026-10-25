@@ -32,6 +32,7 @@ Safety:
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import logging
 import ssl
@@ -111,6 +112,10 @@ def _cyan(t):   return _c("36", t)
 def _dim(t):    return _c("2", t)
 
 
+class _StaleConnection(Exception):
+    """A robot connection finished after the robot IP was changed."""
+
+
 class Meca500Bridge:
     """Bidirectional bridge between VR viewer (WebSocket) and Meca500 (TCP)."""
 
@@ -128,10 +133,14 @@ class Meca500Bridge:
         self.sim = sim
 
         self.robot = None
+        # Bumped whenever the robot IP changes, so a connection attempt to
+        # the old address knows to give up.
+        self._robot_gen = 0
         self.ws = None
         self.running = False
         self.enabled = False
         self.robot_connected = False
+        self.robot_connecting = False
         self.robot_homed = False
         self.paused = False
 
@@ -196,7 +205,7 @@ class Meca500Bridge:
 
     # ── Robot connection ────────────────────────────────────────────────
 
-    def connect_robot(self):
+    def connect_robot(self, gen=None):
         if self.sim:
             log.info(_yellow("SIMULATION MODE — no real robot"))
             self.robot_connected = True
@@ -212,10 +221,14 @@ class Meca500Bridge:
         # Build the connection on a local handle and only publish it as
         # self.robot once the arm is homed, so the control loop never drives
         # a half-initialised robot.
-        log.info(f"Connecting to Meca500 at {self.robot_ip} ...")
+        gen = self._robot_gen if gen is None else gen
+        ip = self.robot_ip
+        log.info(f"Connecting to Meca500 at {ip} ...")
         robot = mdr.Robot()
         try:
-            robot.Connect(address=self.robot_ip, disconnect_on_exception=True)
+            robot.Connect(address=ip, disconnect_on_exception=True)
+            if gen != self._robot_gen:
+                raise _StaleConnection()
             self.robot_connected = True
             log.info(_green("Robot connected"))
 
@@ -237,8 +250,11 @@ class Meca500Bridge:
             rt = robot.GetRtTargetJointPos()
             if rt is not None:
                 self.real_joints = list(rt)
+            if gen != self._robot_gen:
+                raise _StaleConnection()
         except Exception:
-            self.robot_connected = False
+            if gen == self._robot_gen:
+                self.robot_connected = False
             try:
                 robot.Disconnect()
             except Exception:
@@ -353,6 +369,40 @@ class Meca500Bridge:
             except Exception:
                 pass
 
+    def clear_queue(self):
+        """Flush every motion command queued on the robot and let it move again.
+
+        Teleop is switched off so the arm does not jump straight to wherever
+        the VR target has wandered while it was stuck; press Enable to resume.
+        """
+        self.enabled = False
+        with self._lock:
+            self.vr_target_joints = None
+        if self.sim:
+            log.info(_yellow("Motion queue cleared (sim) — teleop disabled"))
+            return
+        if not self.robot:
+            log.warning(_yellow("Clear queue ignored — no robot connected"))
+            return
+        try:
+            st = self.robot.GetStatusRobot(synchronous_update=True)
+            log.info("Robot status before clearing: "
+                     f"activated={st.activation_state} homed={st.homing_state} "
+                     f"paused={st.pause_motion_status} error={st.error_status} "
+                     f"end_of_block={st.end_of_block_status}")
+        except Exception as e:
+            log.warning(f"Could not read robot status: {e}")
+        try:
+            self.robot.ClearMotion()     # also pauses motion
+            self.robot.ResumeMotion()
+            self.paused = False
+            rt = self.robot.GetRtTargetJointPos(synchronous_update=True)
+            if rt is not None:
+                self.real_joints = list(rt)
+            log.info(_green("Motion queue cleared — teleop disabled, press Enable to resume"))
+        except Exception as e:
+            log.error(_red(f"Clear queue failed: {e}"))
+
     def _resume(self):
         if not self.paused:
             return
@@ -392,8 +442,8 @@ class Meca500Bridge:
             self.robot.WaitActivated(timeout=10)
             self.robot.Home()
             self.robot.WaitHomed(timeout=30)
+            self.robot.ClearMotion()     # also pauses motion, so resume after
             self.robot.ResumeMotion()
-            self.robot.ClearMotion()
             self.robot.SetJointVel(self.vel_scale * 100)
             self.robot.SetJointAcc(50)
             self.robot.SetVelTimeout(0.1)
@@ -444,7 +494,7 @@ class Meca500Bridge:
     def _handle_bridge_command(self, data):
         cmd = data.get("cmd")
         if cmd == "enable":
-            if not self.sim and not self.robot_homed:
+            if not self.robot_homed:
                 log.warning(_yellow("Enable ignored — robot not connected and homed yet"))
                 return
             if self.paused:
@@ -453,6 +503,10 @@ class Meca500Bridge:
                 self.robot.ResumeMotion()
             self.enabled = True
             log.info(_green("Teleoperation ENABLED"))
+        elif cmd == "setRobotIp":
+            self.set_robot_ip(data.get("ip", ""))
+        elif cmd == "disconnectRobot":
+            self.disconnect_robot()
         elif cmd == "disable":
             self.enabled = False
             self._stop_robot()
@@ -462,6 +516,8 @@ class Meca500Bridge:
         elif cmd == "resume":
             self._resume()
             self.enabled = True
+        elif cmd == "clearQueue":
+            self.clear_queue()
         elif cmd == "reset":
             self._reset_robot()
         elif cmd == "setVelScale":
@@ -651,6 +707,7 @@ class Meca500Bridge:
                 status = {
                     "cmd": "bridgeStatus",
                     "robotConnected": self.robot_connected,
+                    "robotConnecting": self.robot_connecting,
                     "robotHomed": self.robot_homed,
                     "enabled": self.enabled,
                     "paused": self.paused,
@@ -659,6 +716,7 @@ class Meca500Bridge:
                     "velScale": round(self.vel_scale, 2),
                     "atTarget": at_target,
                     "sim": self.sim,
+                    "robotIp": self.robot_ip,
                     "gripper": {
                         "present": self.gripper_present,
                         "tool": TOOL_NAMES.get(self.tool_type, str(self.tool_type)),
@@ -704,7 +762,7 @@ class Meca500Bridge:
         if self.sim:
             self.connect_robot()
         else:
-            threading.Thread(target=self._robot_connect_loop, daemon=True).start()
+            self._start_robot_connect()
 
         if self.auto_enable:
             self.enabled = True
@@ -743,18 +801,70 @@ class Meca500Bridge:
             if self.ws:
                 await self.ws.close()
 
-    def _robot_connect_loop(self):
+    def _robot_connect_loop(self, gen):
         """Keep trying to reach the robot until it is homed (runs in a thread)."""
-        while self.running and not self.robot_homed:
+        self.robot_connecting = True
+        try:
+            while self.running and gen == self._robot_gen and not self.robot_homed:
+                try:
+                    self.connect_robot(gen)
+                    return
+                except _StaleConnection:
+                    return
+                except Exception as e:
+                    log.warning(_yellow(f"Robot connection failed: {e} — retrying in 5s"))
+                    for _ in range(50):
+                        if not self.running or gen != self._robot_gen:
+                            return
+                        time.sleep(0.1)
+        finally:
+            if gen == self._robot_gen:
+                self.robot_connecting = False
+
+    def _start_robot_connect(self):
+        threading.Thread(target=self._robot_connect_loop,
+                         args=(self._robot_gen,), daemon=True).start()
+
+    def disconnect_robot(self):
+        """Stop the robot, drop the connection and stop any retrying."""
+        self.enabled = False
+        self._stop_robot()
+        old = self.robot
+        self.robot = None
+        self._robot_gen += 1          # ends any connection attempt in flight
+        self.robot_connected = False
+        self.robot_connecting = False
+        self.robot_homed = False
+        self.gripper_present = False
+        self.gripper_homed = False
+        self.tool_type = EXT_TOOL_NONE
+        if old is not None:
             try:
-                self.connect_robot()
-                return
+                old.Disconnect()
             except Exception as e:
-                log.warning(_yellow(f"Robot connection failed: {e} — retrying in 5s"))
-                for _ in range(50):
-                    if not self.running:
-                        return
-                    time.sleep(0.1)
+                log.warning(f"Disconnect from robot: {e}")
+        log.info(_yellow(f"Robot disconnected ({self.robot_ip})"))
+
+    def set_robot_ip(self, ip):
+        """Connect to the robot at `ip`, dropping any current connection."""
+        ip = str(ip).strip()
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            log.warning(_red(f"Ignoring invalid robot IP: {ip!r}"))
+            return
+        if ip == self.robot_ip and (self.robot_connected or self.robot_connecting):
+            return
+
+        if self.robot_connected or self.robot_connecting:
+            self.disconnect_robot()
+        if ip != self.robot_ip:
+            log.info(_yellow(f"Robot IP changed: {self.robot_ip} -> {ip}"))
+        self.robot_ip = ip
+        if self.sim:
+            self.connect_robot()
+        else:
+            self._start_robot_connect()
 
     def _shutdown_robot(self):
         if not self.robot or self.sim:

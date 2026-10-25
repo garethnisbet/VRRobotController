@@ -136,6 +136,13 @@ export function setBridgeActive(v) { bridgeActive = v; }
 export let bridgeEnabled = false;
 export function setBridgeEnabled(v) { bridgeEnabled = v; }
 
+// True while the real robot's joints have caught up with the pose the bridge
+// last received. The macro runner clears it when it issues a move and waits for
+// the bridge to raise it again, so a step is not counted as done until the
+// hardware has actually arrived.
+export let bridgeAtTarget = false;
+export function setBridgeAtTarget(v) { bridgeAtTarget = v; }
+
 // Latest gripper state from the bridge: { present, min, max, pos, holding, ... }
 export let gripperState = null;
 export function setGripperState(v) { gripperState = v; }
