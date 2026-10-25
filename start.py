@@ -2,7 +2,7 @@
 """Start the viewer server, open the browser and connect the Meca500 bridge.
 
 Usage:
-    python3 start.py                        Real robot at 192.168.0.100, http on 8080
+    python3 start.py                        Real robot at 192.168.1.71, http on 8080
     python3 start.py --sim                  Simulated robot
     python3 start.py --ssl                  HTTPS/WSS (needed for a VR headset)
     python3 start.py --robot-ip 10.0.0.5    Any other options go to meca500_bridge.py
@@ -12,6 +12,7 @@ Ctrl+C stops the bridge and the server.
 """
 
 import argparse
+import signal
 import ssl
 import subprocess
 import sys
@@ -57,6 +58,9 @@ def main():
     if args.ssl:
         server_cmd.append("--ssl")
 
+    # A kill signal should clean up the same way as leaving normally.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
     # Own session so Ctrl+C only reaches the bridge; the server is stopped
     # after the bridge has closed its connection cleanly.
     server = subprocess.Popen(server_cmd, cwd=ROOT, start_new_session=True)
@@ -85,6 +89,12 @@ def main():
                 bridge.kill()
         return 0
     finally:
+        if bridge is not None and bridge.poll() is None:
+            bridge.send_signal(signal.SIGINT)   # bridge stops the robot on SIGINT
+            try:
+                bridge.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                bridge.kill()
         server.terminate()
         try:
             server.wait(timeout=5)

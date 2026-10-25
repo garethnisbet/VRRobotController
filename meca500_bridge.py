@@ -12,7 +12,7 @@ Architecture:
 
 Usage:
     pip install mecademicpy websockets
-    python meca500_bridge.py [--robot-ip 192.168.0.100] [--ws-url ws://localhost:8080/ws]
+    python meca500_bridge.py [--robot-ip 192.168.1.71] [--ws-url ws://localhost:8080/ws]
 
 Gripper:
     An attached MEGP 25E/25LS electric gripper is detected automatically and
@@ -209,32 +209,44 @@ class Meca500Bridge:
                                  f"({self.gripper_min:.1f}-{self.gripper_max:.1f} mm)"))
             return
 
+        # Build the connection on a local handle and only publish it as
+        # self.robot once the arm is homed, so the control loop never drives
+        # a half-initialised robot.
         log.info(f"Connecting to Meca500 at {self.robot_ip} ...")
-        self.robot = mdr.Robot()
-        self.robot.Connect(address=self.robot_ip, disconnect_on_exception=True)
-        self.robot_connected = True
-        log.info(_green("Robot connected"))
+        robot = mdr.Robot()
+        try:
+            robot.Connect(address=self.robot_ip, disconnect_on_exception=True)
+            self.robot_connected = True
+            log.info(_green("Robot connected"))
 
-        log.info("Activating robot ...")
-        self.robot.ActivateRobot()
-        self.robot.WaitActivated()
-        log.info(_green("Robot activated"))
+            log.info("Activating robot ...")
+            robot.ActivateRobot()
+            robot.WaitActivated()
+            log.info(_green("Robot activated"))
 
-        log.info("Homing robot ...")
-        self.robot.Home()
-        self.robot.WaitHomed()
+            log.info("Homing robot ...")
+            robot.Home()
+            robot.WaitHomed()
+            log.info(_green("Robot homed"))
+
+            robot.SetJointVel(self.vel_scale * 100)
+            robot.SetJointAcc(50)
+            robot.SetVelTimeout(0.1)
+            robot.SetMonitoringInterval(0.015)
+
+            rt = robot.GetRtTargetJointPos()
+            if rt is not None:
+                self.real_joints = list(rt)
+        except Exception:
+            self.robot_connected = False
+            try:
+                robot.Disconnect()
+            except Exception:
+                pass
+            raise
+
+        self.robot = robot
         self.robot_homed = True
-        log.info(_green("Robot homed"))
-
-        self.robot.SetJointVel(self.vel_scale * 100)
-        self.robot.SetJointAcc(50)
-        self.robot.SetVelTimeout(0.1)
-        self.robot.SetMonitoringInterval(0.015)
-
-        rt = self.robot.GetRtTargetJointPos()
-        if rt is not None:
-            self.real_joints = list(rt)
-
         self._setup_gripper()
 
         log.info(f"Ready — joints: [{', '.join(f'{j:.1f}' for j in self.real_joints)}]")
@@ -432,6 +444,9 @@ class Meca500Bridge:
     def _handle_bridge_command(self, data):
         cmd = data.get("cmd")
         if cmd == "enable":
+            if not self.sim and not self.robot_homed:
+                log.warning(_yellow("Enable ignored — robot not connected and homed yet"))
+                return
             if self.paused:
                 self._resume()
             if self.robot and not self.sim:
@@ -510,7 +525,8 @@ class Meca500Bridge:
                     with self._lock:
                         target = self.vr_target_joints
 
-                    if target is not None:
+                    # Wait for the robot to finish homing before driving it.
+                    if target is not None and (self.sim or self.robot):
                         if self.sim:
                             alpha = min(1.0, self.gain * period)
                             self.real_joints = [
@@ -682,7 +698,13 @@ class Meca500Bridge:
     async def run(self):
         self.running = True
 
-        self.connect_robot()
+        # Connect to the viewer straight away and bring the robot up in the
+        # background, so the panel appears even while the robot is
+        # unreachable, activating or homing.
+        if self.sim:
+            self.connect_robot()
+        else:
+            threading.Thread(target=self._robot_connect_loop, daemon=True).start()
 
         if self.auto_enable:
             self.enabled = True
@@ -720,6 +742,19 @@ class Meca500Bridge:
             self._shutdown_robot()
             if self.ws:
                 await self.ws.close()
+
+    def _robot_connect_loop(self):
+        """Keep trying to reach the robot until it is homed (runs in a thread)."""
+        while self.running and not self.robot_homed:
+            try:
+                self.connect_robot()
+                return
+            except Exception as e:
+                log.warning(_yellow(f"Robot connection failed: {e} — retrying in 5s"))
+                for _ in range(50):
+                    if not self.running:
+                        return
+                    time.sleep(0.1)
 
     def _shutdown_robot(self):
         if not self.robot or self.sim:
@@ -764,12 +799,12 @@ def main():
         epilog="""\
 examples:
   %(prog)s --sim                          Simulation (no robot needed)
-  %(prog)s --robot-ip 192.168.0.100       Connect to robot at default IP
+  %(prog)s --robot-ip 192.168.1.71       Connect to robot at default IP
   %(prog)s --vel-scale 0.1 --gain 1.5     Slower, gentler control
   %(prog)s --session abc123               Target specific VR session
 """)
-    parser.add_argument("--robot-ip", default="192.168.0.100",
-                        help="Meca500 IP address (default: 192.168.0.100)")
+    parser.add_argument("--robot-ip", default="192.168.1.71",
+                        help="Meca500 IP address (default: 192.168.1.71)")
     parser.add_argument("--ws-url", default="ws://localhost:8080/ws",
                         help="VR viewer WebSocket URL (default: ws://localhost:8080/ws)")
     parser.add_argument("--session", default=None,

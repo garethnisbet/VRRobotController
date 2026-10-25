@@ -129,7 +129,7 @@ python meca500_bridge.py
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--robot-ip IP` | `192.168.0.100` | Meca500 IP address |
+| `--robot-ip IP` | `192.168.1.71` | Meca500 IP address |
 | `--ws-url URL` | `ws://localhost:8080/ws` | Server WebSocket URL |
 | `--session ID` | — | Target a specific viewer session |
 | `--vel-scale FLOAT` | `0.25` | Velocity scaling 0-1 (25% = safe default) |
@@ -148,7 +148,7 @@ python meca500_bridge.py
 python meca500_bridge.py --sim
 
 # Connect to robot at default IP
-python meca500_bridge.py --robot-ip 192.168.0.100
+python meca500_bridge.py --robot-ip 192.168.1.71
 
 # Slower, gentler control
 python meca500_bridge.py --vel-scale 0.1 --gain 1.5
@@ -157,7 +157,7 @@ python meca500_bridge.py --vel-scale 0.1 --gain 1.5
 python meca500_bridge.py --ws-url wss://localhost:8443/ws --session abc123
 
 # Full auto-start
-python meca500_bridge.py --robot-ip 192.168.0.100 --auto-enable --vel-scale 0.25
+python meca500_bridge.py --robot-ip 192.168.1.71 --auto-enable --vel-scale 0.25
 ```
 
 **Safety features:**
@@ -239,7 +239,7 @@ A full setup with VR, real robot control, and scripted automation:
 python server.py --ssl --port 8443
 
 # Terminal 2: Connect the robot bridge (direct TCP — pick one)
-python meca500_bridge.py --robot-ip 192.168.0.100 --ws-url wss://localhost:8443/ws
+python meca500_bridge.py --robot-ip 192.168.1.71 --ws-url wss://localhost:8443/ws
 
 # Terminal 2 (alternative): Connect via EPICS IOC
 # First start the IOC: cd ../EPICS_Control_Container && docker compose up --build
