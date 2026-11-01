@@ -18,7 +18,7 @@ import {
 } from './panel.js';
 import {
   setSTLParent, addPrimitive, duplicateSTL, deselectSTL,
-  exportSceneState, syncSTLVisibility,
+  exportSceneState, syncSTLVisibility, addObjectFromBuffer,
 } from './stl.js';
 import {
   clearCollisionHighlights, setCollisionHeadless, isCollisionHeadless, updateCollisionLoop,
@@ -141,6 +141,9 @@ export function buildState(dev) {
     collision: State.collisionEnabled && State.lastCollisions.length > 0,
     collisions: State.collisionEnabled ? State.lastCollisions.map(c => ({ link: c.linkName, object: c.stlName })) : [],
     ...(dev.isKappaGeometry ? { chi: +-((dev.kappaSignPositive ? 1 : -1) * kappaToEuler(dev, dev.jointAngles[dev.kappaJointIdx] * rad2deg).chi).toFixed(2) } : {}),
+    // Latest real-robot bridge status (null unless one reported in the last 2 s), so
+    // API clients can tell a real arm is attached and wait for it to arrive.
+    bridge: _lastBridge && performance.now() - _lastBridgeT < 2000 ? _lastBridge : null,
   };
 }
 
@@ -441,6 +444,8 @@ export const COMMANDS = {
   setDeviceTransparency: { params: 'device?, transparency|opacity', description: 'Fade a device: transparency 0-100 %, or opacity 0-1' },
   setOrtho:         { params: 'enabled?', description: 'Toggle or set orthographic camera' },
   // Camera
+  captureImage:     { params: 'camera?{position,target,up,fov,width,height}, clean?, background?, exposure?, format?', description: 'Render one frame from an exact camera; returns base64 image and K' },
+  addObject:        { params: 'data (base64), format? (glb|stl), name?, position?, scale?, color?, material?{opacity,roughness,metalness}', description: 'Add a mesh sent as bytes' },
   getCamera:        { params: '', description: 'Get camera position and target (mm)' },
   setCamera:        { params: 'position?, target?', description: 'Set camera position and/or target (mm)' },
   snapCamera:       { params: 'view', description: 'Snap to axis view (+X,-X,+Y,-Y,+Z,-Z,top,bottom,front,back,left,right,iso)' },
@@ -465,7 +470,7 @@ export function handleCommand(data) {
   // ── Device queries ──────────────────────────────────────────
 
   if (cmd === 'getState') {
-    wsSend(buildState(dev));
+    wsSend({ ...buildState(dev), _reqId: data._reqId });
 
   } else if (cmd === 'listDevices') {
     wsSend({
@@ -978,6 +983,28 @@ export function handleCommand(data) {
     const idx = State.importedSTLs.length - 1;
     wsSend({ type: 'objectAdded', ...buildObjectInfo(entry, idx) });
 
+  } else if (cmd === 'addObject') {
+    // Add a mesh sent as base64 (GLB with vertex colours, or STL). Geometry is in
+    // three.js units (metres, Y-up) unless `scale` says otherwise; `position` is
+    // in API mm like setObject.
+    const fmt = (data.format || 'glb').toLowerCase();
+    if (!data.data) { wsSend({ type: 'error', error: 'addObject needs data (base64)', _reqId: data._reqId }); return; }
+    const bin = atob(data.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const p = Array.isArray(data.position) && data.position.length === 3
+      ? [data.position[0] / 1000, data.position[2] / 1000, data.position[1] / 1000] : [0, 0, 0];
+    let color;
+    if (typeof data.color === 'string') color = parseInt(data.color.replace('#', ''), 16);
+    else if (typeof data.color === 'number') color = data.color;
+    addObjectFromBuffer(bytes.buffer, fmt, data.name || `object_${State.importedSTLs.length}`, {
+      position: p, scale: data.scale, color, material: data.material,
+    }).then((entry) => {
+      wsSend({ type: 'objectAdded', ...buildObjectInfo(entry, State.importedSTLs.indexOf(entry)), _reqId: data._reqId });
+    }).catch((e) => {
+      wsSend({ type: 'error', error: `addObject failed: ${e.message}`, _reqId: data._reqId });
+    });
+
   } else if (cmd === 'removeObject') {
     const entry = findSTLEntry(data);
     if (!entry) { wsSend({ type: 'error', error: 'Object not found' }); return; }
@@ -1234,6 +1261,81 @@ export function handleCommand(data) {
       floorSize: State.floorSize,
     });
 
+  } else if (cmd === 'captureImage') {
+    // Render one frame from a camera given exactly, for machine-vision simulation:
+    //   camera: { position, target, up (API frame; mm), fov (vertical deg),
+    //             width, height (px), near?, far? (mm) }
+    //   clean (default true): draw only the lights, device meshes and imported objects
+    //   background: '#rrggbb' (optional), format: 'png' | 'jpeg', quality (jpeg)
+    //   exposure: tone-mapping exposure for this render (the view uses 1.4)
+    // Returns the image plus K, the OpenCV intrinsic matrix (pixel centres at
+    // integer coordinates). Without `camera` it renders the current view.
+    const c = data.camera || {};
+    const W = Math.max(16, Math.min(4096, Math.round(c.width || 1280)));
+    const H = Math.max(16, Math.min(4096, Math.round(c.height || 720)));
+    const fov = c.fov || 50;
+    const toThree = (v) => new THREE.Vector3(v[0] / 1000, v[2] / 1000, v[1] / 1000);
+    let cam;
+    if (data.camera) {
+      cam = new THREE.PerspectiveCamera(fov, W / H, (c.near || 10) / 1000, (c.far || 20000) / 1000);
+      cam.position.copy(toThree(c.position || [800, 0, 600]));
+      const up = c.up || [0, 0, 1];
+      cam.up.set(up[0], up[2], up[1]).normalize();
+      cam.lookAt(toThree(c.target || [0, 0, 0]));
+      cam.updateMatrixWorld(true);
+    } else {
+      cam = State.activeCamera;
+    }
+
+    const hidden = [];
+    if (data.clean !== false) {
+      const keep = new Set();
+      State.devices.forEach(d => d.rootGroup && keep.add(d.rootGroup));
+      State.importedSTLs.forEach(e => e.mesh && keep.add(e.mesh));
+      for (const obj of State.scene.children) {
+        if (obj.visible && !obj.isLight && !keep.has(obj)) { obj.visible = false; hidden.push(obj); }
+      }
+      State.scene.traverse((obj) => {
+        // helper axes, EE orientation lines, chain lines and labels
+        if (obj.visible && (obj.isLine || obj.isCSS2DObject)) { obj.visible = false; hidden.push(obj); }
+      });
+    }
+    const oldBg = State.scene.background;
+    if (data.background) State.scene.background = new THREE.Color(data.background);
+
+    const r = State.renderer;
+    const oldSize = r.getSize(new THREE.Vector2());
+    const oldRatio = r.getPixelRatio();
+    const oldExposure = r.toneMappingExposure;
+    if (typeof data.exposure === 'number') r.toneMappingExposure = data.exposure;
+    let url;
+    try {
+      r.setPixelRatio(1);
+      r.setSize(W, H, false);
+      r.render(State.scene, cam);
+      const out = document.createElement('canvas');
+      out.width = W; out.height = H;
+      out.getContext('2d').drawImage(r.domElement, 0, 0);
+      const fmt = data.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+      url = out.toDataURL(fmt, data.quality || 0.92);
+    } finally {
+      r.setPixelRatio(oldRatio);
+      r.setSize(oldSize.x, oldSize.y, false);
+      r.toneMappingExposure = oldExposure;
+      hidden.forEach(o => { o.visible = true; });
+      State.scene.background = oldBg;
+      State.requestRender();
+    }
+    const fy = (H / 2) / Math.tan(fov * Math.PI / 360);
+    wsSend({
+      type: 'image',
+      format: data.format === 'jpeg' ? 'jpeg' : 'png',
+      width: W, height: H,
+      K: [[fy, 0, W / 2 - 0.5], [0, fy, H / 2 - 0.5], [0, 0, 1]],
+      data: url.split(',')[1],
+      _reqId: data._reqId,
+    });
+
   } else if (cmd === 'saveScene') {
     // Trigger browser download of scene JSON file
     exportSceneState();
@@ -1259,7 +1361,13 @@ export function handleCommand(data) {
 // ============================================================
 let _bridgeVisible = false;
 
+let _lastBridge = null, _lastBridgeT = 0;
+
 function updateBridgeStatus(data) {
+  _lastBridge = { connected: !!data.robotConnected, enabled: !!data.enabled, paused: !!data.paused,
+                  collisionStopped: !!data.collisionStopped, atTarget: !!data.atTarget,
+                  realJoints: data.realJoints || [], sim: !!data.sim };
+  _lastBridgeT = performance.now();
   const statusEl  = document.getElementById('robot-status');
   const dotEl     = document.getElementById('robot-dot');
   const textEl    = document.getElementById('robot-text');

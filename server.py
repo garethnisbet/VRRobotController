@@ -86,7 +86,8 @@ def _controller_count() -> int:
 
 
 async def ws_handler(request):
-    ws = web.WebSocketResponse()
+    # Large enough for full-resolution captureImage PNGs and addObject meshes
+    ws = web.WebSocketResponse(max_msg_size=64 * 1024 * 1024)
     await ws.prepare(request)
 
     role = request.query.get("role", "controller")

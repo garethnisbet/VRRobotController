@@ -661,6 +661,8 @@ All positions are in mm, angles in degrees, using Z-up robot convention. Most co
 {"cmd": "listConfigs"}
 ```
 
+The `getState` reply carries `"bridge"`: `null`, or while a real-robot bridge is reporting (within the last 2 s) `{"connected", "enabled", "paused", "collisionStopped", "atTarget", "realJoints", "sim"}`, so an API client can wait for the real arm to reach the commanded joints.
+
 **Joint control:**
 ```json
 {"cmd": "setJoints", "angles": [0, -30, 60, 0, 45, 90]}
@@ -691,11 +693,14 @@ All positions are in mm, angles in degrees, using Z-up robot convention. Most co
 {"cmd": "translateObject", "name": "MyPart", "delta": [10, 0, 0], "space": "parent"}
 {"cmd": "rotateObject", "name": "MyPart", "delta": [0, 0, 45], "space": "local"}
 {"cmd": "addPrimitive", "type": "cube"}
+{"cmd": "addObject", "name": "Mat", "format": "glb", "data": "<base64>", "material": {"opacity": 1, "roughness": 0.9, "metalness": 0}}
 {"cmd": "removeObject", "object": "MyPart"}
 {"cmd": "duplicateObject", "object": "MyPart"}
 {"cmd": "resetObjectRotation", "object": "MyPart"}
 {"cmd": "resetObjectScale", "index": 0}
 ```
+
+`addObject` adds a mesh sent as base64 bytes: a GLB (per-vertex colours are kept) or an STL (`color` sets its colour). The geometry is used as given, in three.js units (metres, Y up), scaled by `scale` and placed at `position` (API mm). `material` overrides the import defaults (opacity 0.85, roughness 0.6, metalness 0.3).
 
 `setObject`, `translateObject`, and `rotateObject` accept `"space": "parent"|"local"|"world"` (default: `"parent"`). The `getObject` response includes both local (`position`, `rotation`) and world-frame (`worldPosition`, `worldRotation`) coordinates. `translateDevice` and `rotateDevice` use the same space convention.
 
@@ -723,6 +728,15 @@ All positions are in mm, angles in degrees, using Z-up robot convention. Most co
 {"cmd": "snapCamera", "view": "front"}
 ```
 Snap views: `+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z`, `top`, `bottom`, `front`, `back`, `left`, `right`, `iso`.
+
+**Image capture (machine-vision simulation):**
+```json
+{"cmd": "captureImage", "camera": {"position": [230, 420, 480], "target": [230, 0, 0], "up": [1, 0, 0],
+ "fov": 50, "width": 1280, "height": 720}, "exposure": 0.15, "format": "png"}
+```
+Renders one frame from the camera given (API frame, mm; `fov` is vertical, degrees) at exactly `width` × `height`, off the visible view, and replies `{"type": "image", "data": <base64>, "K": [[f,0,cx],[0,f,cy],[0,0,1]]}` with `K` in the OpenCV convention (pixel centres at integer coordinates, cx = width/2 - 0.5). By default (`"clean": true`) only lights, device meshes and imported objects are drawn: no grid, gizmos, IK target, helper lines or labels. `exposure` sets the tone-mapping exposure for this render only (the interactive view uses 1.4, which overexposes matte objects; about 0.15 gives a webcam-like image). Without `camera` it renders the current view, as before.
+
+Note: API positions are the robot frame with **Y mirrored** relative to GNKinematics/the physical Meca500 (the API maps (x, y, z) to three.js (x, z, y)): J1 = +30° puts the EE at Y = -95 mm in the API and +95 mm in GNKinematics. The rendered scene itself is the right way round.
 
 **Scene persistence:**
 ```json

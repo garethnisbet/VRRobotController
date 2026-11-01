@@ -730,6 +730,43 @@ export function _addMeshToScene(geometry, buffer, fileType, name, color, stlId, 
   return entry;
 }
 
+// Add a mesh sent as bytes (the API's addObject). The geometry is used as given:
+// three.js world units (metres, Y-up) after `scale`, placed at `position` (metres,
+// three.js frame). GLB keeps per-vertex colours; STL takes `color`. `material`
+// may set opacity, roughness and metalness (imports default to 0.85 / 0.6 / 0.3).
+export async function addObjectFromBuffer(buffer, fileType, name, opts = {}) {
+  let geometry;
+  if (fileType === 'glb') {
+    const gltf = await new Promise((resolve, reject) =>
+      gltfImportLoader.parse(buffer, '', resolve, reject));
+    geometry = _mergeObject3D(gltf.scene);
+  } else if (fileType === 'stl') {
+    geometry = stlLoader.parse(buffer);
+    geometry.computeVertexNormals();
+  } else {
+    throw new Error(`unsupported format ${fileType}`);
+  }
+  const color = opts.color !== undefined ? opts.color : nextColor();
+  const stlId = Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  const s = opts.scale !== undefined ? opts.scale : 1;
+  const entry = _addMeshToScene(geometry, buffer, fileType, name, color, stlId, {
+    position: opts.position || [0, 0, 0], rotation: [0, 0, 0], scale: [s, s, s], visible: true,
+  });
+  const m = entry.mesh.material;
+  const mat = opts.material || {};
+  if (mat.opacity !== undefined) {
+    m.opacity = mat.opacity;
+    m.transparent = mat.opacity < 1;
+    entry.opacity = mat.opacity;
+  }
+  if (mat.roughness !== undefined) m.roughness = mat.roughness;
+  if (mat.metalness !== undefined) m.metalness = mat.metalness;
+  m.needsUpdate = true;
+  entry.importScale = entry.mesh.scale.clone();
+  State.requestRender();
+  return entry;
+}
+
 export function createSTLFromBuffer(buffer, name, color, stlId, transforms, zUp = false) {
   const geometry = stlLoader.parse(buffer);
   geometry.computeVertexNormals();
