@@ -57,6 +57,7 @@ import {
 } from './collision.js';
 import { initVR, updateVR } from './vr.js';
 import { initMacroPanel } from './macro.js';
+import { initGamepad, updateGamepad } from './gamepad.js';
 import {
   wsConnect, initWsInfoPanel, registerSetActiveDevice, registerAvailableConfigs,
 } from './websocket.js';
@@ -105,6 +106,7 @@ let _ikLastErr = 0;
 
 function animate(time, frame) {
   updateVR(frame);
+  updateGamepad();
 
   const dev = State.activeDevice;
 
@@ -1299,6 +1301,7 @@ if (!restoredFromStorage) {
 }
 
 initMacroPanel();
+initGamepad();
 
 document.getElementById('loading').style.display = 'none';
 State.requestRender();

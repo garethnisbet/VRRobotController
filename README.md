@@ -39,6 +39,7 @@ Other devices can be added from Blender scenes using `import_robot.py` (serial r
 - **Screenshot** — one-click PNG capture of the WebGL view composited with the control panel overlay
 - **Unified Euler convention** — viewer, WebSocket state, and the Python `GNKinematics` library all report end-effector orientation as the same ZYX Euler triple
 - **VR support** — WebXR-based VR with Meta Quest controller interaction, passthrough toggle, and persistent anchors for drift correction
+- **Gamepad gyro teleop** — drive the IK target with a DualShock 4 / DualSense over WebHID (Chrome/Edge): hold R1 and turn the pad to turn the tool, hold L1 and use the sticks to move, R2 for the gripper, Circle for E-Stop. On Linux, install `udev/70-playstation-controller.rules` first
 - **Real robot bridge** — teleoperate a physical Meca500 from the viewer or VR with velocity-scaled joint control, E-Stop, and speed adjustment
 - **Remote control API** — two-way WebSocket API for controlling any device from Python or any WebSocket client
 - **Session routing** — each browser tab gets a unique session ID; controllers can target a specific tab or broadcast to all

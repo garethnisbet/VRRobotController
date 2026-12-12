@@ -329,6 +329,39 @@
       </div>
     </div>
   </div>
+  <div id="gamepad-panel" style="margin-top:8px; padding-top:8px; border-top:1px solid #334;">
+    <h2 style="color:#c8f;">Gamepad (Gyro)</h2>
+    <div id="gamepad-status" style="font-size:11px; color:#889; margin-bottom:6px;">Not connected</div>
+    <div style="display:flex; gap:4px;">
+      <button id="gamepadConnectBtn" style="flex:2; margin:0;">Connect Controller</button>
+      <button id="gamepadZeroBtn" style="flex:1; margin:0;" title="Re-zero the gyro: hold the controller still">Zero Gyro</button>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+      <label style="font-size:11px; color:#889; white-space:nowrap;">Rotate:</label>
+      <input type="range" id="gamepadRotGain" min="10" max="200" value="100" step="5" style="flex:1;">
+      <span id="gamepadRotGainVal" style="font-size:11px; color:#c8f; min-width:44px;">100%</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px; margin-top:4px;">
+      <label style="font-size:11px; color:#889; white-space:nowrap;">Move:</label>
+      <input type="range" id="gamepadSpeed" min="5" max="250" value="80" step="5" style="flex:1;">
+      <span id="gamepadSpeedVal" style="font-size:11px; color:#c8f; min-width:44px;">80 mm/s</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:6px; margin-top:4px; font-size:11px; color:#889;">
+      <button id="gamepadFrameBtn" style="flex:1; margin:0;" title="View: pad axes follow the camera heading. Tool: pad axes are the tool axes">Frame: View</button>
+      <span title="Invert a gyro axis">Inv</span>
+      <label><input type="checkbox" id="gamepadInvX">X</label>
+      <label><input type="checkbox" id="gamepadInvY">Y</label>
+      <label><input type="checkbox" id="gamepadInvZ">Z</label>
+    </div>
+    <div style="display:flex; justify-content:space-between; margin-top:4px; font-size:10px; font-family:monospace;">
+      <span id="gamepad-live" style="color:#778;"></span>
+      <span id="gamepad-mode" style="color:#667;">idle</span>
+    </div>
+    <div style="font-size:10px; color:#667; margin-top:6px; line-height:1.4;">
+      Hold R1 and turn the pad to turn the tool &middot; hold L1 with the left stick to move horizontally, right stick to go up/down &middot;
+      R2 gripper &middot; &#9651; re-sync target &middot; &#9675; E-Stop &middot; Options zero gyro
+    </div>
+  </div>
   <div style="display:flex; gap:4px; margin-top:8px; padding-top:8px; border-top:1px solid #334;">
     <button id="saveSceneBtn" style="flex:1; margin:0;">Save Scene</button>
     <button id="loadSceneBtn" style="flex:1; margin:0;">Load Scene</button>
