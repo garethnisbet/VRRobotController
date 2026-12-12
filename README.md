@@ -48,6 +48,22 @@ Other devices can be added from Blender scenes using `import_robot.py` (serial r
 
 ## Running
 
+### Quick Start
+
+`start.sh` starts the server, opens the browser and connects the Meca500 bridge in one go. It installs any missing Python packages (`aiohttp`, `websockets`, `mecademicpy`) the first time.
+
+```bash
+./start.sh            # Pick a mode from a menu
+./start.sh sim        # Simulated robot
+./start.sh robot      # Real Meca500 at 192.168.1.71
+./start.sh vr         # Real robot, HTTPS/WSS on port 8443 for a VR headset
+./start.sh vr-sim     # Simulated robot, HTTPS/WSS on port 8443 for a VR headset
+```
+
+Options after the mode go to `start.py` and the bridge, e.g. `./start.sh robot --robot-ip 10.0.0.5 --vel-scale 0.25`. In the VR modes the script prints the address to open on the headset; accept the self-signed certificate the first time. Ctrl+C disables the robot and stops everything.
+
+To run the components separately, see below.
+
 ### 1. Visualisation Server (required)
 
 The server serves the viewer and provides the WebSocket API that all other components connect to.
