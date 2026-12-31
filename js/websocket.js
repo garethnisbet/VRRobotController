@@ -1363,6 +1363,19 @@ let _bridgeVisible = false;
 
 let _lastBridge = null, _lastBridgeT = 0;
 
+// What the robot is doing. Whether there is one at all comes first: without
+// a robot, "motion off" would read as if one stood there waiting.
+function _bridgeStateText(d) {
+  if (!d.robotConnected) {
+    return d.robotConnecting ? `NOT CONNECTED — trying ${d.robotIp || 'the robot'}…`
+         : d.robotLost ? 'CONNECTION LOST — press Connect when the robot is back'
+         : 'NOT CONNECTED';
+  }
+  if (d.robotHomed === false) return 'ACTIVATING AND HOMING';
+  const s = d.paused ? 'E-STOPPED' : d.collisionStopped ? 'COLLISION STOP' : d.enabled ? 'ACTIVE' : 'IDLE';
+  return s + (d.atTarget ? ' (at target)' : '');
+}
+
 function updateBridgeStatus(data) {
   _lastBridge = { connected: !!data.robotConnected, enabled: !!data.enabled, paused: !!data.paused,
                   collisionStopped: !!data.collisionStopped, atTarget: !!data.atTarget,
@@ -1392,7 +1405,10 @@ function updateBridgeStatus(data) {
   const paused  = data.paused;
   const collisionStopped = data.collisionStopped;
 
-  if (paused) {
+  if (!data.robotConnected) {
+    dotEl.className = data.robotLost ? 'dot err' : 'dot off';
+    textEl.textContent = data.robotConnecting ? 'Robot: connecting…' : data.robotLost ? 'Robot: connection lost' : 'Robot: disconnected';
+  } else if (paused) {
     dotEl.className = 'dot err';
     textEl.textContent = `Robot: E-STOP${sim}`;
   } else if (collisionStopped) {
@@ -1401,12 +1417,9 @@ function updateBridgeStatus(data) {
   } else if (enabled) {
     dotEl.className = 'dot active';
     textEl.textContent = `Robot: active${sim}`;
-  } else if (data.robotConnected) {
+  } else {
     dotEl.className = 'dot on';
     textEl.textContent = `Robot: connected${sim}`;
-  } else {
-    dotEl.className = 'dot off';
-    textEl.textContent = 'Robot: disconnected';
   }
 
   State.setBridgeActive(data.robotConnected && !paused);
@@ -1415,10 +1428,7 @@ function updateBridgeStatus(data) {
   updateGripperStatus(data.gripper);
 
   if (infoEl) {
-    const joints = (data.realJoints || []).map(j => j.toFixed(1)).join(', ');
-    const status = paused ? 'E-STOPPED' : collisionStopped ? 'COLLISION STOP' : enabled ? 'ACTIVE' : 'IDLE';
-    const atTgt  = data.atTarget ? ' (at target)' : '';
-    infoEl.textContent = `${status}${atTgt} — vel: ${Math.round(data.velScale * 100)}%`;
+    infoEl.textContent = _bridgeStateText(data) + (data.robotConnected ? ` — vel: ${Math.round(data.velScale * 100)}%` : '');
   }
 
   const velSlider = document.getElementById('bridgeVelScale');

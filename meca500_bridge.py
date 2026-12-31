@@ -36,6 +36,7 @@ import ipaddress
 import json
 import logging
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -142,6 +143,10 @@ class Meca500Bridge:
         self.robot_connected = False
         self.robot_connecting = False
         self.robot_homed = False
+        self.robot_lost = False       # the link broke by itself, e.g. no power
+        self._rt_stamp = None         # of the newest joint data, and when it came
+        self._rt_t = 0.0
+        self._link_t = 0.0
         self.paused = False
 
         self.vr_target_joints = None
@@ -234,12 +239,12 @@ class Meca500Bridge:
 
             log.info("Activating robot ...")
             robot.ActivateRobot()
-            robot.WaitActivated()
+            robot.WaitActivated(timeout=60)     # it may lose power meanwhile
             log.info(_green("Robot activated"))
 
             log.info("Homing robot ...")
             robot.Home()
-            robot.WaitHomed()
+            robot.WaitHomed(timeout=60)
             log.info(_green("Robot homed"))
 
             robot.SetJointVel(self.vel_scale * 100)
@@ -261,6 +266,7 @@ class Meca500Bridge:
                 pass
             raise
 
+        self._rt_stamp, self._rt_t = None, time.monotonic()
         self.robot = robot
         self.robot_homed = True
         self._setup_gripper()
@@ -574,6 +580,9 @@ class Meca500Bridge:
                     rt = self.robot.GetRtTargetJointPos()
                     if rt is not None:
                         self.real_joints = list(rt)
+                    if self._link_broken():
+                        self._lose_robot()
+                        continue
 
                 self._gripper_tick(period)
 
@@ -709,6 +718,7 @@ class Meca500Bridge:
                     "robotConnected": self.robot_connected,
                     "robotConnecting": self.robot_connecting,
                     "robotHomed": self.robot_homed,
+                    "robotLost": self.robot_lost,
                     "enabled": self.enabled,
                     "paused": self.paused,
                     "collisionStopped": self.collision_stopped,
@@ -825,8 +835,54 @@ class Meca500Bridge:
         threading.Thread(target=self._robot_connect_loop,
                          args=(self._robot_gen,), daemon=True).start()
 
+    def _link_broken(self):
+        """True once the robot is gone. A robot that loses power or its cable
+        does not close the connection; its data just stop coming."""
+        now = time.monotonic()
+        if now - self._link_t < 0.5:
+            return False
+        self._link_t = now
+        robot = self.robot
+        if robot is None:
+            return False
+        if not robot.IsConnected():
+            return True
+        try:
+            stamp = robot.GetRtTargetJointPos(include_timestamp=True).timestamp
+        except Exception:             # old firmware has no timestamps
+            return False
+        if stamp != self._rt_stamp:
+            self._rt_stamp, self._rt_t = stamp, now
+            return False
+        return now - self._rt_t > 2.0 and not self._answers_ping()
+
+    def _answers_ping(self):
+        try:
+            return subprocess.run(["ping", "-c", "1", "-W", "1", self.robot_ip],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=3).returncode == 0
+        except Exception:
+            return False
+
+    def _lose_robot(self):
+        """Forget a robot that has gone. It is not reconnected by itself:
+        that homes the arm, and somebody may be at it, plugging it in."""
+        log.error(_red(f"Connection to the robot at {self.robot_ip} was lost — "
+                       "press Connect when it is back"))
+        old, self.robot = self.robot, None
+        self.disconnect_robot()
+        self.robot_lost = True
+
+        def drop():                   # on a dead link this may take a while
+            try:
+                old.Disconnect()
+            except Exception as e:
+                log.debug(f"Dropping the lost connection: {e}")
+        threading.Thread(target=drop, daemon=True).start()
+
     def disconnect_robot(self):
         """Stop the robot, drop the connection and stop any retrying."""
+        self.robot_lost = False
         self.enabled = False
         self._stop_robot()
         old = self.robot
@@ -861,6 +917,7 @@ class Meca500Bridge:
         if ip != self.robot_ip:
             log.info(_yellow(f"Robot IP changed: {self.robot_ip} -> {ip}"))
         self.robot_ip = ip
+        self.robot_lost = False
         if self.sim:
             self.connect_robot()
         else:
